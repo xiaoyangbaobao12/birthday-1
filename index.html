@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>手势控制粒子云</title>
+  <style>
+    :root{
+      --bg:#070A12; --panel:rgba(255,255,255,.08); --panel2:rgba(255,255,255,.12);
+      --text:rgba(255,255,255,.92); --muted:rgba(255,255,255,.65);
+      --good:#43f59a; --warn:#ffd36a; --bad:#ff5c7a;
+      --shadow: 0 10px 30px rgba(0,0,0,.35); --radius: 16px;
+    }
+    html,body{height:100%; margin:0; background:var(--bg); color:var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, "PingFang SC","Microsoft YaHei", Arial;}
+    #app{position:fixed; inset:0; overflow:hidden;}
+    canvas{display:block;}
+    .hud{position:fixed; top:16px; left:16px; right:16px; display:flex; align-items:center; justify-content:space-between;
+      pointer-events:none; gap:12px; z-index:10;}
+    .brand{pointer-events:auto; display:flex; align-items:center; gap:10px; padding:10px 12px; background:var(--panel);
+      border:1px solid rgba(255,255,255,.10); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(10px);}
+    .dot{width:10px; height:10px; border-radius:999px; background:var(--warn); box-shadow:0 0 18px rgba(255,211,106,.8);}
+    .brand .t1{font-weight:700; letter-spacing:.2px; font-size:16px;}
+    .brand .t2{font-size:13px; color:var(--muted); margin-top:2px;}
+    .col{display:flex; flex-direction:column; line-height:1.05;}
+    .controls{pointer-events:auto; display:flex; gap:10px; align-items:center; justify-content:flex-end;}
+    .btn{display:inline-flex; align-items:center; gap:8px; padding:10px 12px; border-radius:14px; border:1px solid rgba(255,255,255,.12);
+      background:var(--panel); color:var(--text); cursor:pointer; user-select:none; box-shadow:var(--shadow); backdrop-filter: blur(10px);
+      transition: transform .12s ease, background .12s ease, border .12s ease;}
+    .btn:hover{transform: translateY(-1px); background:var(--panel2); border-color: rgba(255,255,255,.18);}
+    .btn:active{transform: translateY(0px) scale(.99);} .btn:disabled{opacity:.5; cursor:not-allowed; transform:none;}
+    .card{position:fixed; left:16px; bottom:16px; width:min(460px, calc(100vw - 32px)); padding:14px 14px; background:var(--panel);
+      border:1px solid rgba(255,255,255,.10); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(10px); z-index:10;}
+    .card h3{margin:0 0 6px 0; font-size:15px; letter-spacing:.2px;}
+    .card p{margin:0; font-size:13px; color:var(--muted); line-height:1.5;}
+    #previewWrap{position:fixed; right:16px; bottom:16px; width:180px; aspect-ratio: 3 / 4; background:rgba(255,255,255,.06);
+      border:1px solid rgba(255,255,255,.12); border-radius: 18px; overflow:hidden; box-shadow: var(--shadow); z-index:10; backdrop-filter: blur(10px);}
+    #preview{width:100%; height:100%; object-fit:cover; transform: scaleX(-1); opacity:.92;}
+    .miniLabel{position:absolute; left:10px; top:10px; font-size:11px; color:rgba(255,255,255,.75); background:rgba(0,0,0,.35);
+      border:1px solid rgba(255,255,255,.12); padding:6px 8px; border-radius: 999px; backdrop-filter: blur(10px);}
+    #overlay{position:fixed; inset:0; display:grid; place-items:center; z-index:100; pointer-events:auto;
+      background: radial-gradient(1200px 600px at 50% 40%, rgba(255,255,255,.08), rgba(0,0,0,.0)), rgba(0,0,0,.18); backdrop-filter: blur(6px);
+      transition: opacity .25s ease;}
+    #overlay.hidden{opacity:0; pointer-events:none;}
+    .box{width:min(560px, calc(100vw - 36px)); border-radius: 22px; border:1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.07);
+      box-shadow: 0 20px 60px rgba(0,0,0,.55); backdrop-filter: blur(12px); padding:18px 18px 14px 18px; text-align:center;}
+    .box .big{font-size:22px; font-weight:900; letter-spacing:.4px; margin:2px 0 10px;}
+    .box .sub{font-size:13px; color:var(--muted); line-height:1.65;}
+    .row{display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:14px;}
+    .primary{background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.20);}
+    .tiny{font-size:12px; color:rgba(255,255,255,.55); margin-top:10px; line-height:1.55;}
+    /* 生日横幅 */
+    #birthdayBanner{
+      position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+      pointer-events:none; opacity:0; transition: opacity .6s ease; z-index:8;
+    }
+    #birthdayBanner.show{opacity:1;}
+    #birthdayBanner .title{
+      font-size:56px; font-weight:900; letter-spacing:1px;
+      color:#f8fbff; text-shadow:0 12px 50px rgba(0,0,0,.65);
+    }
+    #birthdayBanner .subtitle{
+      font-size:22px; margin-top:12px;
+      color:rgba(240,243,250,0.95);
+      text-shadow:0 10px 34px rgba(0,0,0,.48);
+    }
+  </style>
+
+  <!-- MediaPipe Hands（非 module） -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+
+<body>
+<div id="app">
+  <div class="hud">
+    <div class="brand">
+      <div class="dot" id="statusDot"></div>
+      <div class="col">
+        <div class="t1">实时交互 · 手势粒子</div>
+        <div class="t2" id="statusText">点击启用摄像头，双手张开触发生日画面</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="btn" id="btnFullscreen" title="全屏">⛶<span> 全屏</span></button>
+      <button class="btn" id="btnReset" title="重置">↺<span> 重置</span></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>玩法</h3>
+    <p>
+      1）点击“启用摄像头”并允许权限。<br/>
+      2）对着镜头双手张开，触发生日画面；张合手势控制粒子缩放/扩散。<br/>
+      3）点击画面可添加随机烟花。
+    </p>
+  </div>
+
+  <div id="previewWrap">
+    <div class="miniLabel">CAM</div>
+    <video id="preview" playsinline muted></video>
+  </div>
+
+  <div id="overlay">
+    <div class="box">
+      <div class="big">需要摄像头权限 📷</div>
+      <div class="sub">
+        点击按钮后浏览器会弹出权限提示，请选择 <b>允许</b>。<br/>
+        （若你是用 file:// 打开，请改用 localhost 或 https）
+      </div>
+      <div class="row">
+        <button class="btn primary" id="btnEnableCam">启用摄像头</button>
+      </div>
+      <div class="tiny">
+        本地启动：<code>python -m http.server 8080</code> → <code>http://localhost:8080/index.html</code>
+      </div>
+    </div>
+  </div>
+
+  <div id="birthdayBanner">
+    <div class="title">高泽轩 · 19 岁生日快乐</div>
+    <div class="subtitle">愿你眼里有光，脚下有路</div>
+  </div>
+</div>
+
+<script type="module">
+  import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
+
+  const HERO_NAME = "高泽轩";
+  const HERO_AGE = 19;
+  const PRAYER_HOLD_MS = 500; // 持续时间要求
+  const PRAYER_DIST_TH = 0.20;
+  const PRAYER_Y_TH    = 0.20;
+  const OPEN_TRIGGER   = 0.55; // 双手张开触发阈值
+  const PRAYER_X_CENTER_BONUS = 0.18;
+
+  const statusDot  = document.getElementById("statusDot");
+  const statusText = document.getElementById("statusText");
+  const overlay    = document.getElementById("overlay");
+  const btnEnable  = document.getElementById("btnEnableCam");
+  const banner     = document.getElementById("birthdayBanner");
+
+  function setStatus(kind, text){
+    statusText.textContent = text;
+    if (kind === "good"){ statusDot.style.background="var(--good)"; statusDot.style.boxShadow="0 0 18px rgba(67,245,154,.8)"; }
+    else if (kind === "bad"){ statusDot.style.background="var(--bad)"; statusDot.style.boxShadow="0 0 18px rgba(255,92,122,.8)"; }
+    else { statusDot.style.background="var(--warn)"; statusDot.style.boxShadow="0 0 18px rgba(255,211,106,.8)"; }
+  }
+  function hideOverlay(){ overlay.classList.add("hidden"); }
+
+  // ========= Three.js =========
+  const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.setClearColor(0x070A12, 1);
+  document.getElementById("app").appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x070A12, 0.05);
+
+  const camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 200);
+  camera.position.set(0, 1.2, 6);
+
+  const clock = new THREE.Clock();
+
+  scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+  const key = new THREE.DirectionalLight(0xffffff, 1.0);
+  key.position.set(2, 4, 3);
+  scene.add(key);
+
+  // 星空
+  const starsGeo = new THREE.BufferGeometry();
+  const STAR_COUNT = 1400;
+  const starPos = new Float32Array(STAR_COUNT * 3);
+  for (let i=0;i<STAR_COUNT;i++){
+    const r = 60 * Math.pow(Math.random(), 0.35);
+    const t = Math.random() * Math.PI * 2;
+    const p = (Math.random() - 0.5) * Math.PI * 0.65;
+    starPos[i*3+0] = Math.cos(t)*Math.cos(p)*r;
+    starPos[i*3+1] = Math.sin(p)*r;
+    starPos[i*3+2] = Math.sin(t)*Math.cos(p)*r;
+  }
+  starsGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+  const starsMat = new THREE.PointsMaterial({ size: 0.06, transparent:true, opacity:0.85, depthWrite:false });
+  const stars = new THREE.Points(starsGeo, starsMat);
+  scene.add(stars);
+
+  // 能量环
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(1.1, 0.06, 18, 140),
+    new THREE.MeshStandardMaterial({ metalness:0.8, roughness:0.25, emissive: new THREE.Color(0x2b6cff), emissiveIntensity:0.6 })
+  );
+  ring.position.set(0, 0.0, 0);
+  scene.add(ring);
+
+  // 粒子云
+  const COUNT = 2200;
+  const baseSpread = 40; // 加大基础半径，拉大缩放范围
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(COUNT * 3);
+  const basePositions = new Float32Array(COUNT * 3);
+  for (let i = 0; i < COUNT; i++) {
+    const r = Math.random() * baseSpread;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    const x = r * Math.sin(phi) * Math.cos(theta);
+    const y = r * Math.sin(phi) * Math.sin(theta);
+    const z = r * Math.cos(phi);
+    basePositions[i*3] = x;
+    basePositions[i*3 + 1] = y;
+    basePositions[i*3 + 2] = z;
+    positions[i*3] = x;
+    positions[i*3 + 1] = y;
+    positions[i*3 + 2] = z;
+  }
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  const material = new THREE.PointsMaterial({
+    size: 1.2,
+    color: new THREE.Color("#6EE7FF"),
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const points = new THREE.Points(geometry, material);
+  scene.add(points);
+
+  // 颜色控制（可自行在 UI 外部加 input#color）
+  const colorInput = document.getElementById("color");
+  if (colorInput) colorInput.addEventListener("input", e => material.color.set(e.target.value));
+
+  // 全屏
+  const btnFullscreen = document.getElementById("btnFullscreen");
+  btnFullscreen.addEventListener("click", async ()=>{
+    try{
+      if (!document.fullscreenElement){
+        await document.documentElement.requestFullscreen();
+        btnFullscreen.querySelector("span").textContent = " 退出全屏";
+      }else{
+        await document.exitFullscreen();
+        btnFullscreen.querySelector("span").textContent = " 全屏";
+      }
+    }catch(e){ console.warn(e); }
+  });
+  document.addEventListener("fullscreenchange", ()=>{
+    btnFullscreen.querySelector("span").textContent = document.fullscreenElement ? " 退出全屏" : " 全屏";
+  });
+
+  // 点击添加烟花
+  window.addEventListener("pointerdown", (e)=>{
+    fireAtScreen(e.clientX, e.clientY);
+  });
+
+  // 粒子控制参数
+  let targetSpread = baseSpread;
+  let currentSpread = baseSpread;
+  let targetScale = 1;
+  let currentScale = 1;
+
+  // 烟花
+  const fwGroup = new THREE.Group();
+  scene.add(fwGroup);
+
+  function spawnFirework(origin = new THREE.Vector3(0, 0.3, 0), strength = 1){
+    const N = Math.floor(240 * strength);
+    const positions = new Float32Array(N*3);
+    const velocities = new Float32Array(N*3);
+    for (let i=0;i<N;i++){
+      const u = Math.random();
+      const v = Math.random();
+      const theta = 2*Math.PI*u;
+      const phi = Math.acos(2*v - 1);
+      const spd = (0.8 + Math.random()*1.6) * strength;
+      const vx = Math.sin(phi)*Math.cos(theta)*spd;
+      const vy = Math.cos(phi)*spd + 0.4;
+      const vz = Math.sin(phi)*Math.sin(theta)*spd;
+      positions[i*3+0] = origin.x;
+      positions[i*3+1] = origin.y;
+      positions[i*3+2] = origin.z;
+      velocities[i*3+0] = vx;
+      velocities[i*3+1] = vy;
+      velocities[i*3+2] = vz;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("velocity", new THREE.BufferAttribute(velocities, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.05, transparent:true, opacity: 1, depthWrite:false, blending: THREE.AdditiveBlending
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.userData = { life: 0, maxLife: 1.6 + Math.random()*0.6 };
+    fwGroup.add(pts);
+  }
+
+  function updateFireworks(dt){
+    for (let i = fwGroup.children.length - 1; i >= 0; i--){
+      const pts = fwGroup.children[i];
+      const geo = pts.geometry;
+      const pos = geo.getAttribute("position");
+      const vel = geo.getAttribute("velocity");
+      pts.userData.life += dt;
+      const t = pts.userData.life / pts.userData.maxLife;
+      pts.material.opacity = Math.max(0, 1 - t);
+      for (let k=0;k<pos.count;k++){
+        vel.array[k*3+1] -= 0.9 * dt;
+        pos.array[k*3+0] += vel.array[k*3+0] * dt;
+        pos.array[k*3+1] += vel.array[k*3+1] * dt;
+        pos.array[k*3+2] += vel.array[k*3+2] * dt;
+        vel.array[k*3+0] *= (1 - 0.08*dt);
+        vel.array[k*3+1] *= (1 - 0.02*dt);
+        vel.array[k*3+2] *= (1 - 0.08*dt);
+      }
+      pos.needsUpdate = true;
+      if (pts.userData.life >= pts.userData.maxLife){
+        pts.geometry.dispose();
+        pts.material.dispose();
+        fwGroup.remove(pts);
+      }
+    }
+  }
+
+  function fireAtScreen(x, y){
+    const ndc = new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, camera);
+    const p = ray.ray.origin.clone().add(ray.ray.direction.clone().multiplyScalar(5.0));
+    spawnFirework(p, 1.0);
+  }
+
+  // ========= MediaPipe Hands：纯 getUserMedia + RAF 发送帧 =========
+  const video = document.getElementById("preview");
+  let frameLoop = false;
+  let prayerStartTs = null;
+  let birthdayMode = false;
+
+  function palmCenter(lm){
+    const a = lm[0], b = lm[5], c = lm[17];
+    return { x:(a.x+b.x+c.x)/3, y:(a.y+b.y+c.y)/3 };
+  }
+
+  function scorePrayer(handsLandmarks){
+    if (!handsLandmarks || handsLandmarks.length < 2) return 0;
+    const p1 = palmCenter(handsLandmarks[0]);
+    const p2 = palmCenter(handsLandmarks[1]);
+    const dx = p1.x - p2.x;
+    const dy = p1.y - p2.y;
+    const dist = Math.hypot(dx, dy);
+    const centerBias = 1 - (Math.abs(((p1.x+p2.x)/2) - 0.5) + Math.abs(((p1.y+p2.y)/2) - 0.5)) * PRAYER_X_CENTER_BONUS;
+    const okDist = Math.max(0, 1 - dist / PRAYER_DIST_TH);
+    const okY    = Math.max(0, 1 - Math.abs(dy) / PRAYER_Y_TH);
+    return Math.max(0, Math.min(1, okDist * okY * centerBias));
+  }
+
+  const hands = new window.Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+  });
+  hands.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.7,
+    minTrackingConfidence: 0.6,
+    selfieMode: true
+  });
+
+  function triggerBirthday(){
+    if (birthdayMode) return;
+    birthdayMode = true;
+    banner.querySelector(".title").textContent = `${HERO_NAME} · ${HERO_AGE} 岁生日快乐`;
+    banner.classList.add("show");
+    setStatus("good", "生日画面已启动，点击画面放烟花");
+    // 初始烟花
+    for (let i=0;i<4;i++){
+      fireAtScreen(innerWidth*Math.random(), innerHeight*Math.random()*0.6 + innerHeight*0.2);
+    }
+  }
+
+  hands.onResults((results)=>{
+    const score = scorePrayer(results.multiHandLandmarks);
+    let openAvg = 0;
+    let handCount = 0;
+    if (results.multiHandLandmarks.length){
+      const opens = results.multiHandLandmarks.map(lm => {
+        const t = lm[4], i = lm[8], w = lm[0];
+        const dOpen = Math.hypot(t.x - i.x, t.y - i.y, t.z - i.z);
+        const dHand = Math.hypot(w.x - i.x, w.y - i.y, w.z - i.z) + 1e-4;
+        return THREE.MathUtils.clamp(dOpen / dHand, 0, 1.5);
+      });
+      openAvg = opens.reduce((a,b)=>a+b,0) / opens.length;
+      handCount = opens.length;
+      targetSpread = baseSpread * THREE.MathUtils.lerp(0.5, 3.5, THREE.MathUtils.clamp(openAvg, 0, 1)); // 更大缩放范围
+      targetScale  = THREE.MathUtils.lerp(0.5, 1.8, THREE.MathUtils.clamp(openAvg, 0, 1));
+      setStatus("good", `检测到 ${opens.length} 手，张开度 ${(openAvg*100).toFixed(0)}%`);
+    } else {
+      setStatus("warn", "未检测到双手");
+      targetSpread = baseSpread;
+      targetScale = 1;
+    }
+
+    // 双手张开触发生日
+    if (handCount >= 2 && openAvg > OPEN_TRIGGER){
+      if (prayerStartTs == null) prayerStartTs = performance.now();
+      const held = performance.now() - prayerStartTs;
+      if (held >= PRAYER_HOLD_MS){
+        triggerBirthday();
+        prayerStartTs = null;
+      }
+    }else{
+      prayerStartTs = null;
+    }
+  });
+
+  async function frameSendLoop(){
+    if (!frameLoop) return;
+    if (video.readyState >= 2){
+      try{ await hands.send({ image: video }); }catch(e){ console.warn("hands send error", e); }
+    }
+    requestAnimationFrame(frameSendLoop);
+  }
+
+  btnEnable.addEventListener("click", async ()=>{
+    if (!window.isSecureContext){
+      alert("需要在 https 或 http://localhost 下使用摄像头，请不要用 file:// 方式打开。");
+      setStatus("bad", "请使用 https 或 localhost 访问页面");
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia){
+      setStatus("bad", "浏览器不支持摄像头 API");
+      return;
+    }
+    btnEnable.disabled = true;
+    btnEnable.textContent = "请求中…";
+    setStatus("warn", "正在请求摄像头权限…");
+    try{
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: {ideal: 640}, height: {ideal: 480} },
+        audio: false
+      });
+      video.srcObject = stream;
+      await video.play();
+      hideOverlay();
+      setStatus("good", "摄像头就绪：请双手合十触发生日画面");
+      frameLoop = true;
+      requestAnimationFrame(frameSendLoop);
+    }catch(err){
+      console.error(err);
+      setStatus("bad", "摄像头启动失败：请检查站点权限或设备");
+      btnEnable.disabled = false;
+      btnEnable.textContent = "启用摄像头";
+      alert("摄像头启动失败：请确认使用 http(s):// 访问，并在地址栏允许摄像头权限。");
+    }
+  });
+
+  document.getElementById("btnReset").addEventListener("click", ()=>{
+    targetSpread = baseSpread;
+    targetScale = 1;
+    birthdayMode = false;
+    banner.classList.remove("show");
+  });
+
+  // ========= 渲染循环 =========
+  function animate(){
+    const dt = clock.getDelta();
+    stars.rotation.y += dt * 0.03;
+    ring.rotation.x += dt * 0.35;
+    ring.rotation.y -= dt * 0.22;
+
+    currentSpread = THREE.MathUtils.lerp(currentSpread, targetSpread, 0.08);
+    currentScale  = THREE.MathUtils.lerp(currentScale, targetScale, 0.08);
+
+    const arr = geometry.getAttribute("position").array;
+    const scaleFactor = currentSpread / baseSpread;
+    for (let i = 0; i < COUNT; i++) {
+      const idx = i * 3;
+      arr[idx]     = basePositions[idx]     * scaleFactor;
+      arr[idx + 1] = basePositions[idx + 1] * scaleFactor;
+      arr[idx + 2] = basePositions[idx + 2] * scaleFactor;
+    }
+    geometry.getAttribute("position").needsUpdate = true;
+
+    points.rotation.y += 0.0015;
+    points.scale.setScalar(currentScale);
+
+    // 生日模式下随机烟花
+    if (birthdayMode && Math.random() < dt * 0.8){
+      fireAtScreen(Math.random()*innerWidth, innerHeight*0.3 + Math.random()*innerHeight*0.4);
+    }
+
+    updateFireworks(dt);
+    renderer.render(scene, camera);
+    requestAnimationFrame(animate);
+  }
+  animate();
+
+  window.addEventListener("resize", ()=>{
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect = innerWidth/innerHeight;
+    camera.updateProjectionMatrix();
+  });
+</script>
+</body>
+</html>
